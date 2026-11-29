@@ -17,3 +17,20 @@ _serve.err
 tools/review-*/
 tools/realesrgan-ncnn-vulkan/
 tools/*.zip
+
+# 构建产物与运行副本（可由源码 / fishtheme 重建，不入库）
+data/dist/
+runner/data/
+
+# 主题解包视频、运行时合成视频库（体积大，主题可用 .fishtheme 重建）
+data/plugin_data/astrbot_plugin_fish_house/videos/
+data/plugin_data/astrbot_plugin_fish_house/themes/*/videos/
+
+# 主题备份快照
+data/plugin_data/astrbot_plugin_fish_house/_theme_backup/
+
+# 工具目录里的体积文件
+tools/realesrgan-ncnn-vulkan-*
+tools/video-backup-*
+tools/*.png
+tools/*.mp4
