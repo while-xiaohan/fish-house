@@ -83,7 +83,7 @@
           "note": "",
           "duration": 4.062993,
           "x": 420,
-          "y": 220
+          "y": 337
         },
         {
           "id": "computer_go",
@@ -205,6 +205,12 @@
           "id": "e_rest_wait",
           "from": "computer_rest",
           "to": "wait_1",
+          "label": ""
+        },
+        {
+          "id": "e_mx3jiz9z",
+          "from": "wait_1",
+          "to": "computer_go",
           "label": ""
         }
       ]

@@ -14,6 +14,7 @@ import asyncio
 import json
 import mimetypes
 import os
+import re
 import sys
 import threading
 import time
@@ -38,6 +39,50 @@ from astrbot.api.web import JSONResponse, reset_current, set_current  # noqa: E4
 
 API_PREFIX = "/api/v1/plugins/extensions"
 PLUGIN_BASE = "/astrbot_plugin_fish_house"
+
+VIDEO_EXT = {".mp4", ".webm", ".mov", ".m4v"}
+PREFIX_RE = re.compile(r"^theme_[0-9A-Za-z]{1,20}_")
+
+
+def pick_video(root: Path, rel: str) -> Path | None:
+    """把画布里的 videos/xxx.mp4 映射到公共目录里真实存在的那个文件。
+
+    项目导出的素材进公共目录时会被加上 theme_<tid>_ 前缀（同名的旧素材可能
+    还有一份原名），画布/状态里却存的是原名，直接按原名取就是 404——壁纸页
+    播不到新视频，只能一直停在旧动画上。
+    """
+    rel = (rel or "").replace("\\", "/").lstrip("./")
+    if not rel:
+        return None
+    target = root / rel
+    if target.is_file():
+        return target
+    base = rel.rsplit("/", 1)[-1]
+    if Path(base).suffix.lower() not in VIDEO_EXT:
+        return None
+    videos = root / "videos"
+    if not videos.is_dir():
+        return None
+    for cand in sorted(videos.glob(f"*_{base}")):
+        if cand.is_file():
+            return cand
+    stripped = PREFIX_RE.sub("", base)
+    if stripped != base:
+        cand = videos / stripped
+        if cand.is_file():
+            return cand
+    return None
+
+
+def public_state(state: dict, public_dir: Path) -> dict:
+    """对外（壁纸页）状态里的 node_video 换成公共目录里真能取到的那份文件。"""
+    snapshot = dict(state or {})
+    ref = str(snapshot.get("node_video") or "")
+    if ref and public_dir:
+        found = pick_video(public_dir, ref)
+        if found is not None:
+            snapshot["node_video"] = f"videos/{found.name}"
+    return snapshot
 
 
 class RequestShim:
@@ -66,6 +111,29 @@ class FishHouseServer:
         self.host = host
         self.port = port
         self.closed = False
+        self.sse_clients: list = []
+        self.sse_lock = threading.Lock()
+        self._sse_last = ""
+
+    def _sse_loop(self) -> None:
+        """状态一变就推给壁纸页，别靠前端 500ms 轮询——后台窗口会被浏览器限流。"""
+        while not self.closed:
+            try:
+                snapshot = public_state(self.plugin.state, self.public_dir)
+                key = "|".join(
+                    str(snapshot.get(k) or "")
+                    for k in ("seq", "mode", "node_id", "node_video", "bubble")
+                )
+                if key != self._sse_last:
+                    self._sse_last = key
+                    payload = json.dumps(snapshot, ensure_ascii=False)
+                    with self.sse_lock:
+                        clients = list(self.sse_clients)
+                    for box in clients:
+                        box.put(payload)
+            except Exception:
+                pass
+            time.sleep(0.15)
 
     async def start(self) -> None:
         DATA.mkdir(parents=True, exist_ok=True)
@@ -85,6 +153,7 @@ class FishHouseServer:
         await self.plugin.initialize()
         self.public_dir = self.plugin.public_dir
         logger.info(f"公共页面目录：{self.public_dir}")
+        threading.Thread(target=self._sse_loop, name="fish-house-sse", daemon=True).start()
 
     # ---------------------------------------------------------------- 分发
     async def call_route(self, name: str, request: RequestShim):
@@ -125,6 +194,18 @@ def make_handler(server: FishHouseServer, loop: asyncio.AbstractEventLoop):
         def send_error_json(self, status: int, message: str) -> None:
             self._send(status, json.dumps({"status": "error", "message": message}).encode(), "application/json; charset=utf-8")
 
+        def _open(self, target: Path):
+            """打开文件；Windows 上正被写入的文件会短暂 PermissionError，重试几次。"""
+            last: OSError | None = None
+            for _ in range(5):
+                try:
+                    return target.open("rb")
+                except OSError as exc:
+                    last = exc
+                    time.sleep(0.02)
+            assert last is not None
+            raise last
+
         def _static(self, root: Path, rel: str) -> None:
             if not root:
                 self.send_error_json(404, "公共页面还没准备好")
@@ -137,6 +218,10 @@ def make_handler(server: FishHouseServer, loop: asyncio.AbstractEventLoop):
                 return
             if target.is_dir():
                 target = target / "index.html"
+            if not target.is_file():
+                found = pick_video(root, Path(rel).as_posix())
+                if found is not None:
+                    target = found
             if not target.is_file():
                 self.send_error_json(404, f"文件不存在：{rel}")
                 return
@@ -158,7 +243,7 @@ def make_handler(server: FishHouseServer, loop: asyncio.AbstractEventLoop):
                     self.send_header("Accept-Ranges", "bytes")
                     self.send_header("Content-Length", str(length))
                     self.end_headers()
-                    with target.open("rb") as handle:
+                    with self._open(target) as handle:
                         handle.seek(start)
                         remaining = length
                         while remaining > 0:
@@ -176,12 +261,48 @@ def make_handler(server: FishHouseServer, loop: asyncio.AbstractEventLoop):
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            with target.open("rb") as handle:
+            with self._open(target) as handle:
                 while True:
                     chunk = handle.read(262144)
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+
+        def _sse(self) -> None:
+            """把状态变化实时推给壁纸页（Server-Sent Events）。"""
+            import queue
+
+            box: "queue.Queue[str]" = queue.Queue(maxsize=8)
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            with server.sse_lock:
+                server.sse_clients.append(box)
+            try:
+                snapshot = public_state(server.plugin.state, server.public_dir)
+                self.wfile.write(f"data: {json.dumps(snapshot, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.flush()
+                while True:
+                    try:
+                        payload = box.get(timeout=15)
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                        continue
+                    self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                with server.sse_lock:
+                    try:
+                        server.sse_clients.remove(box)
+                    except ValueError:
+                        pass
 
         # -------------------------------------------------------- 入口
         def do_OPTIONS(self) -> None:  # noqa: N802
@@ -239,6 +360,20 @@ def make_handler(server: FishHouseServer, loop: asyncio.AbstractEventLoop):
                     self.send_response(302)
                     self.send_header("Location", "/panel/")
                     self.end_headers()
+                    return
+
+                if path == "/fish_house/events":
+                    self._sse()
+                    return
+
+                if path == "/fish_house/state.json":
+                    # 直接拿内存里的状态，不读磁盘：公共目录那份 state.json 正在被
+                    # 状态机重写时读会撞 PermissionError（Windows），画布就掉帧。
+                    body = json.dumps(
+                        public_state(server.plugin.state, server.public_dir),
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                    self._send(200, body, "application/json; charset=utf-8")
                     return
 
                 if path.startswith("/fish_house"):

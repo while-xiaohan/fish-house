@@ -22,6 +22,7 @@
   let pendingAfterPhone = "";
   let pollBusy = false;
   let timerId = null;
+  let eventSource = null;
   let currentFlowNode = "";
   let currentFlowVideo = "";
   let soundOn = true;
@@ -481,42 +482,64 @@
     runRest();
   }
 
+  function applyState(state) {
+    renderBubble(state);
+    const seq = Number(state.seq || 0);
+    if (seq === lastSeq) return;
+    lastSeq = seq;
+    const mode = state.mode || "rest";
+    if (mode === "action") {
+      pendingAfterPhone = "";
+      void playCustomAction(String(state.action_key || ""), Boolean(state.action_loop));
+    } else if (mode === "flow") {
+      pendingAfterPhone = "";
+      if (currentFlowNode !== String(state.node_id || "") || currentFlowVideo !== String(state.node_video || "")) {
+        void playFlowNode(state);
+      }
+    } else if (mode === "rest") {
+      pendingAfterPhone = "";
+      if (currentMode === "computer") void endWork();
+      else if (currentMode === "phone") void finishPhone();
+      else void runRest();
+    } else if (mode === "computer") {
+      pendingAfterPhone = "";
+      if (currentMode !== "computer") void startWork(Boolean(state.auto_work));
+    } else if (mode === "phone") {
+      pendingAfterPhone = String(state.after_phone || pendingAfterPhone || "");
+      if (currentMode === "computer") return;
+      if (currentMode !== "phone") void phoneSequence(false);
+    }
+  }
+
   async function pollState() {
     if (!started || pollBusy) return;
     pollBusy = true;
     try {
-      const state = await fetchJson(`./state.json?t=${Date.now()}`);
-      renderBubble(state);
-      const seq = Number(state.seq || 0);
-      if (seq === lastSeq) return;
-      lastSeq = seq;
-      const mode = state.mode || "rest";
-      if (mode === "action") {
-        pendingAfterPhone = "";
-        void playCustomAction(String(state.action_key || ""), Boolean(state.action_loop));
-      } else if (mode === "flow") {
-        pendingAfterPhone = "";
-        if (currentFlowNode !== String(state.node_id || "") || currentFlowVideo !== String(state.node_video || "")) {
-          void playFlowNode(state);
-        }
-      } else if (mode === "rest") {
-        pendingAfterPhone = "";
-        if (currentMode === "computer") void endWork();
-        else if (currentMode === "phone") void finishPhone();
-        else void runRest();
-      } else if (mode === "computer") {
-        pendingAfterPhone = "";
-        if (currentMode !== "computer") void startWork(Boolean(state.auto_work));
-      } else if (mode === "phone") {
-        pendingAfterPhone = String(state.after_phone || pendingAfterPhone || "");
-        if (currentMode === "computer") return;
-        if (currentMode !== "phone") void phoneSequence(false);
-      }
+      applyState(await fetchJson(`./state.json?t=${Date.now()}`));
     } catch (error) {
       setStatus("小屋连接中断，正在重试");
     } finally {
       pollBusy = false;
     }
+  }
+
+  // 后台窗口的定时器会被浏览器降到 1 次/分钟，轮询靠不住；服务端一改状态就推过来。
+  function openStream() {
+    if (typeof EventSource !== "function" || eventSource) return;
+    try {
+      eventSource = new EventSource("./events");
+    } catch (_) {
+      eventSource = null;
+      return;
+    }
+    eventSource.onmessage = (event) => {
+      try {
+        applyState(JSON.parse(event.data));
+      } catch (_) {}
+    };
+    eventSource.onerror = () => {
+      // 断了就让它自己重连；轮询还在，画面不会停。
+    };
   }
 
   function showStartHint() {
@@ -533,6 +556,7 @@
     startBtn.classList.add("hidden");
     if (timerId) clearInterval(timerId);
     timerId = setInterval(pollState, 500);
+    openStream();
     try {
       const state = await fetchJson(`./state.json?t=${Date.now()}`);
       lastSeq = Number(state.seq || 0);

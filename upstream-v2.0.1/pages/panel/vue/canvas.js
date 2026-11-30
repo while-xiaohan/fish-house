@@ -6,7 +6,7 @@ window.CanvasPanel = {
       nodes: [], edges: [], sizes: {}, nodeEls: {},
       view: { x: 24, y: 24, scale: 1 },
       selectedId: "", selectedEdgeId: "", link: null, drag: null, pan: null, fitDone: false, rightRail: 1150,
-      menu: null, saveTimer: null, suppressSave: false,
+      menu: null, suppressSave: false, saveTimer: null, history: [], snapTimer: null, lastSnap: "",
     };
   },
   computed: {
@@ -28,9 +28,15 @@ window.CanvasPanel = {
     },
   },
   watch: {
-    flow: { deep: true, handler(value) { if (value) this.loadFlow(value); } },
-    nodes: { deep: true, handler() { this.queueSave(); } },
-    edges: { deep: true, handler() { this.queueSave(); } },
+    flow: {
+      deep: true,
+      handler(value) {
+        if (!value) return;
+        this.loadFlow(value);
+      },
+    },
+    nodes: { deep: true, handler() { this.onDraftChange(); } },
+    edges: { deep: true, handler() { this.onDraftChange(); } },
   },
   mounted() {
     this.loadFlow(this.flow || { nodes: [], edges: [] });
@@ -40,11 +46,11 @@ window.CanvasPanel = {
     window.addEventListener("mousedown", this.onGlobalDown);
   },
   beforeUnmount() {
+    clearTimeout(this.saveTimer);
     window.removeEventListener("mousemove", this.onMove);
     window.removeEventListener("mouseup", this.onUp);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("mousedown", this.onGlobalDown);
-    clearTimeout(this.saveTimer);
   },
   methods: {
     nodeCopies(node) {
@@ -95,7 +101,7 @@ window.CanvasPanel = {
       this.$nextTick(() => {
         this.measure();
         if (!this.fitDone) { this.fit(); this.fitDone = true; }
-        setTimeout(() => { this.refit(); this.suppressSave = false; }, 220);
+        setTimeout(() => { this.refit(); this.lastSnap = this.snapshot(); this.suppressSave = false; }, 220);
       });
     },
     measure() {
@@ -229,8 +235,15 @@ window.CanvasPanel = {
     },
     onKeyDown(event) {
       if (this.readonly) return;
-      if (event.key !== "Delete" && event.key !== "Backspace") return;
       const tag = (event.target?.tagName || "").toLowerCase();
+      const typing = ["input", "textarea", "select"].includes(tag) || event.target?.isContentEditable;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        if (typing) return;
+        event.preventDefault();
+        this.undo();
+        return;
+      }
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
       if (["input", "textarea", "select"].includes(tag) || event.target?.isContentEditable) return;
       if (this.selectedEdgeId) {
         event.preventDefault();
@@ -256,7 +269,7 @@ window.CanvasPanel = {
         this.selected.video = "";
         this.selected.duration = 0;
       }
-      if (item) this.toast(`已选素材：${item.name}`);
+      if (item) this.toast(`已应用素材：${item.name}，自动保存中`);
       this.$nextTick(() => { this.save(true); });
     },
     addNode() {
@@ -350,6 +363,46 @@ window.CanvasPanel = {
       if (!(await this.confirm("删除连线", "删除这条连线？", true))) return;
       await this.deleteEdgeNow(edgeId);
     },
+    snapshot() {
+      return JSON.stringify({ nodes: this.nodes, edges: this.edges });
+    },
+    onDraftChange() {
+      if (this.readonly || this.suppressSave) return;
+      this.queueSave();
+      clearTimeout(this.snapTimer);
+      this.snapTimer = setTimeout(() => {
+        if (this.suppressSave) return;
+        const cur = this.snapshot();
+        if (!this.lastSnap) { this.lastSnap = cur; return; }
+        if (cur === this.lastSnap) return;
+        this.history.push(this.lastSnap);
+        if (this.history.length > 40) this.history.shift();
+        this.lastSnap = cur;
+      }, 400);
+    },
+    undo() {
+      if (!this.history.length) { this.toast("已经是最早的状态了，没有可撤回的改动"); return; }
+      const prev = this.history.pop();
+      let data = null;
+      try { data = JSON.parse(prev); } catch (error) { data = null; }
+      if (!data) { this.toast("撤回失败：历史记录损坏", "err"); return; }
+      this.suppressSave = true;
+      clearTimeout(this.saveTimer);
+      clearTimeout(this.snapTimer);
+      this.nodes = JSON.parse(JSON.stringify(data.nodes || []));
+      this.edges = JSON.parse(JSON.stringify(data.edges || []));
+      if (this.selectedId && !this.nodes.some((n) => n.id === this.selectedId)) this.selectedId = "";
+      if (this.selectedEdgeId && !this.edges.some((e) => e.id === this.selectedEdgeId)) this.selectedEdgeId = "";
+      // 刚读回来的是结点的原始数据，循环标记按类型重新对齐一次
+      for (const node of this.nodes) {
+        node.loop = ["wait", "both", "work", "phone", "rest"].includes(node.role);
+      }
+      this.lastSnap = this.snapshot();
+      this.$nextTick(() => { this.measure(); });
+      setTimeout(() => { this.suppressSave = false; }, 320);
+      this.save(true);
+      this.toast("已撤回上一步");
+    },
     queueSave() {
       if (this.readonly || this.suppressSave) return;
       clearTimeout(this.saveTimer);
@@ -363,7 +416,9 @@ window.CanvasPanel = {
       }
       try {
         const data = await apiPost("flow", { action: "save", flow: { nodes: this.nodes, edges: this.edges } });
+        this.suppressSave = true;
         this.$emit("flow-changed", data.flow);
+        setTimeout(() => { this.suppressSave = false; }, 300);
         if (!silent) this.toast("画布已保存");
         return true;
       } catch (error) {
@@ -397,12 +452,12 @@ window.CanvasPanel = {
   template: `
     <section class="tab-page canvas-page" :class="{ preview: readonly }">
       <div class="page-head" v-if="!readonly">
-        <div><h2>动作画布</h2><p class="muted">拖节点、从圆点拉线；选中后按 Delete 删除，右键弹出「复制 / 删除」菜单。改动会随手保存，不用再点「保存画布」。</p></div>
+        <div><h2>动作画布</h2><p class="muted">拖节点、从圆点拉线；选中后按 Delete 删除，右键弹出「复制 / 删除」菜单。改动会自动保存，并实时同步到桌宠。</p></div>
         <div class="head-actions">
+          <span style="color:#6b7b86;font-size:12px;align-self:center;margin-right:8px">自动保存</span>
           <button class="btn" type="button" @click="addNode">新增节点</button>
           <button class="btn" type="button" @click="generate" v-if="!projectMode">重新生成</button>
-          <button class="btn" type="button" @click="refit">适应画布</button>
-          <button class="btn primary" type="button" @click="save()">保存画布</button>
+          <button class="btn" type="button" @click="undo" :disabled="!history.length" title="回到上一次改动（Ctrl+Z）">回撤画布</button>
         </div>
       </div>
       <div class="current-node"><i></i>当前节点：{{ currentLabel }}</div>
@@ -458,13 +513,11 @@ window.CanvasPanel = {
               <option v-for="item in library" :key="item.id" :value="item.id">{{ item.name }} · {{ Number(item.duration || 0).toFixed(1) }}s</option>
             </select>
           </label>
-          <p class="role-desc">当前素材：{{ (library.find((x) => x.id === selected.media_id) || {}).name || "未选择素材" }}；只匹配当前项目素材，切换后自动保存到项目。</p>
+          <p class="role-desc">当前素材：{{ (library.find((x) => x.id === selected.media_id) || {}).name || "未选择素材" }}；换素材会自动保存并立即生效。</p>
           <label>提示词<textarea v-model="selected.prompt" rows="3" maxlength="300"></textarea></label>
           <label>时长（秒）<input v-model.number="selected.duration" type="number" min="0" step="0.1" /></label>
-          <div class="node-actions">
-            <button class="btn small primary" type="button" @click="play" v-if="!projectMode">播放此节点</button>
-            <button class="btn small" type="button" @click="save()">保存</button>
-            <button class="btn small danger" type="button" @click="deleteNode" v-if="!readonly">删除</button>
+          <div class="node-actions" v-if="!projectMode">
+            <button class="btn small primary" type="button" @click="play">播放此节点</button>
           </div>
         </aside>
       </div>

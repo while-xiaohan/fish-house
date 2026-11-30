@@ -48,20 +48,20 @@
       {
         "id": "wait_1",
         "label": "吃零食",
-        "video": "videos/theme_50756926fc_asset_1794316415-ced776-sharp1080.mp4",
+        "video": "videos/asset_1794316415-ced776-sharp1080.mp4",
         "loop": true,
         "role": "wait",
         "prompt": "边吃零食边等待主人回消息",
         "note": "",
         "duration": 4.062993,
-        "media_id": "m_389ed990",
+        "media_id": "m_deae154c",
         "x": 420.0,
-        "y": 220.0
+        "y": 337.0
       },
       {
         "id": "computer_go",
         "label": "去电脑",
-        "video": "videos/theme_50756926fc_asset_pcgo-0a1b-soft1080.mp4",
+        "video": "videos/asset_pcgo-0a1b-soft1080.mp4",
         "loop": false,
         "role": "transition",
         "prompt": "",
@@ -74,7 +74,7 @@
       {
         "id": "computer_loop",
         "label": "玩电脑",
-        "video": "videos/theme_50756926fc_asset_pcloop-2c3d-soft1080.mp4",
+        "video": "videos/asset_pcloop-2c3d-soft1080.mp4",
         "loop": true,
         "role": "both",
         "prompt": "",
@@ -87,7 +87,7 @@
       {
         "id": "computer_rest",
         "label": "电脑回休息",
-        "video": "videos/theme_50756926fc_asset_pcrest-4e5f-soft1080.mp4",
+        "video": "videos/asset_pcrest-4e5f-soft1080.mp4",
         "loop": false,
         "role": "transition",
         "prompt": "",
@@ -100,7 +100,7 @@
       {
         "id": "node_mwarm5xy",
         "label": "收到消息",
-        "video": "videos/theme_50756926fc_asset_1794319687-49a211-soft1080.mp4",
+        "video": "videos/asset_1794319687-49a211-soft1080.mp4",
         "loop": false,
         "role": "action",
         "prompt": "",
@@ -113,20 +113,20 @@
       {
         "id": "node_msgloop",
         "label": "回消息",
-        "video": "videos/theme_50756926fc_asset_1794316414-8b109c-sharp1080.mp4",
+        "video": "videos/asset_1794316414-8b109c-sharp1080.mp4",
         "loop": false,
         "role": "action",
         "prompt": "",
         "note": "",
         "duration": 5.056009,
-        "media_id": "m_4d04b060",
+        "media_id": "m_5938a3c5",
         "x": 560.0,
         "y": 600.0
       },
       {
         "id": "node_mwarwecp",
         "label": "放下手机",
-        "video": "videos/theme_50756926fc_asset_1794320123-b0617a-sharp1080.mp4",
+        "video": "videos/asset_1794320123-b0617a-sharp1080.mp4",
         "loop": false,
         "role": "action",
         "prompt": "",
@@ -179,6 +179,12 @@
         "from": "computer_rest",
         "to": "wait_1",
         "label": ""
+      },
+      {
+        "id": "e_mx3jiz9z",
+        "from": "wait_1",
+        "to": "computer_go",
+        "label": ""
       }
     ]
   },
@@ -186,75 +192,63 @@
     {
       "id": "m_5938a3c5",
       "name": "回消息",
-      "video": "videos/theme_50756926fc_asset_1794316414-8b109c-sharp1080.mp4",
+      "video": "videos/asset_1794316414-8b109c-sharp1080.mp4",
       "duration": 5.056009
     },
     {
       "id": "m_deae154c",
       "name": "休息",
-      "video": "videos/theme_50756926fc_asset_1794316415-ced776-sharp1080.mp4",
+      "video": "videos/asset_1794316415-ced776-sharp1080.mp4",
       "duration": 4.062993
     },
     {
       "id": "m_b69a515d",
       "name": "回消息工作",
-      "video": "videos/theme_50756926fc_asset_1794317636-273441-soft1080.mp4",
+      "video": "videos/asset_1794317636-273441-soft1080.mp4",
       "duration": 3.542
     },
     {
       "id": "m_ce3add8d",
       "name": "收到消息",
-      "video": "videos/theme_50756926fc_asset_1794319687-49a211-soft1080.mp4",
+      "video": "videos/asset_1794319687-49a211-soft1080.mp4",
       "duration": 3.877732
     },
     {
       "id": "m_01d6b68d",
       "name": "放下手机",
-      "video": "videos/theme_50756926fc_asset_1794320123-b0617a-sharp1080.mp4",
+      "video": "videos/asset_1794320123-b0617a-sharp1080.mp4",
       "duration": 4.062993
     },
     {
       "id": "m_pcgo0001",
       "name": "去电脑",
-      "video": "videos/theme_50756926fc_asset_pcgo-0a1b-soft1080.mp4",
+      "video": "videos/asset_pcgo-0a1b-soft1080.mp4",
       "duration": 5.0
     },
     {
       "id": "m_pcloop002",
       "name": "玩电脑 / 干活",
-      "video": "videos/theme_50756926fc_asset_pcloop-2c3d-soft1080.mp4",
+      "video": "videos/asset_pcloop-2c3d-soft1080.mp4",
       "duration": 8.0
     },
     {
       "id": "m_pcrest003",
       "name": "电脑回休息",
-      "video": "videos/theme_50756926fc_asset_pcrest-4e5f-soft1080.mp4",
+      "video": "videos/asset_pcrest-4e5f-soft1080.mp4",
       "duration": 5.0
     },
     {
-      "id": "m_97b47810",
+      "id": "m_7922f705",
       "name": "休息循环",
       "video": "videos/theme_50756926fc_asset_1794316415-ced776-sharp1080.mp4",
       "duration": 4.062993
-    },
-    {
-      "id": "m_389ed990",
-      "name": "休息循环",
-      "video": "videos/theme_50756926fc_asset_1794316415-ced776-sharp1080.mp4",
-      "duration": 4.062993
-    },
-    {
-      "id": "m_4d04b060",
-      "name": "回消息",
-      "video": "videos/theme_50756926fc_asset_1794316414-8b109c-sharp1080.mp4",
-      "duration": 5.056009
     }
   ],
   "theme_meta": {
     "name": "小肥鱼的零食",
     "author": "",
     "description": "",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   "active_theme_id": "50756926fc",
   "theme_market_url": "https://shop.swellengine.com/",
